@@ -1,76 +1,126 @@
-// ----------
-// FILE: src/app/api/admin/messages/route.ts
-// ----------
+// Contact messages inbox API (/admin/messages). Staff: admins, super admins, volunteers.
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { requireAdmin } from '@/lib/require-admin';
+import { MESSAGE_STATUSES } from '@/lib/messages';
+import { zonedInputToIso } from '@/lib/events';
 
-const A_URL = process.env.NEXT_PUBLIC_SUPABASE_URL as string | undefined;
-const A_KEY = process.env.SUPABASE_SERVICE_ROLE as string | undefined;
-const admin = A_URL && A_KEY ? createClient(A_URL, A_KEY) : null;
+const STATUSES = MESSAGE_STATUSES.map((s) => s.value) as string[];
+const COLS = 'id, created_at, name, email, phone, reason, subject, status, message, notes, archived_at, last_replied_at';
 
-function parseIntSafe(v: string | null, d: number) { const n = v ? parseInt(v, 10) : NaN; return Number.isFinite(n) && n>0 ? n : d; }
+const int = (v: string | null, d: number, max = 200) => {
+  const n = v ? parseInt(v, 10) : NaN;
+  return Number.isFinite(n) && n > 0 ? Math.min(n, max) : d;
+};
+// PostgREST .or() treats , ( ) as syntax: strip them from search text
+const cleanSearch = (s: string) => s.replace(/[,()%*\\]/g, ' ').trim().slice(0, 100);
 
+/**
+ * GET ?view=inbox|archived &status &reason &from &to &search &page &pageSize
+ * Returns the page of messages plus counts for the status tabs.
+ */
 export async function GET(req: NextRequest) {
   const gate = await requireAdmin(req, { alsoAllow: ['volunteer'] });
   if (!gate.ok) return NextResponse.json({ error: gate.error }, { status: gate.status });
+  const db = gate.service as unknown as SupabaseClient;
 
-  try {
-    if (!admin) return NextResponse.json({ error: 'Server DB not configured.' }, { status: 501 });
+  const url = new URL(req.url);
+  const archived = url.searchParams.get('view') === 'archived';
+  const status = url.searchParams.get('status') || '';
+  const reason = url.searchParams.get('reason') || '';
+  const from = url.searchParams.get('from') || '';
+  const to = url.searchParams.get('to') || '';
+  const search = cleanSearch(url.searchParams.get('search') || '');
+  const page = int(url.searchParams.get('page'), 1, 10_000);
+  const pageSize = int(url.searchParams.get('pageSize'), 25, 100);
 
-    const url = new URL(req.url);
-    const reason = url.searchParams.get('reason') || undefined;
-    const status = url.searchParams.get('status') || undefined;
-    const from = url.searchParams.get('from') || undefined; // YYYY-MM-DD
-    const to = url.searchParams.get('to') || undefined;     // YYYY-MM-DD
-    const search = url.searchParams.get('search') || undefined;
-    const page = parseIntSafe(url.searchParams.get('page'), 1);
-    const pageSize = parseIntSafe(url.searchParams.get('pageSize'), 20);
+  // Filters shared by the list and the tab counts (everything except status)
+  const scoped = (q: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+    q = archived ? q.not('archived_at', 'is', null) : q.is('archived_at', null);
+    if (reason) q = q.eq('reason', reason);
+    // Dates are Fort Collins calendar days
+    if (/^\d{4}-\d{2}-\d{2}$/.test(from)) q = q.gte('created_at', zonedInputToIso(`${from}T00:00`));
+    if (/^\d{4}-\d{2}-\d{2}$/.test(to)) q = q.lte('created_at', new Date(Date.parse(zonedInputToIso(`${to}T23:59`)!) + 59_999).toISOString());
+    if (search) {
+      const like = `%${search}%`;
+      q = q.or(`name.ilike.${like},email.ilike.${like},subject.ilike.${like},message.ilike.${like}`);
+    }
+    return q;
+  };
 
-    let query = admin
-      .from('contact_messages')
-      .select('id, created_at, name, email, reason, subject, status, message, notes', { count: 'exact' })
-      .order('created_at', { ascending: false });
+  let list = scoped(db.from('contact_messages').select(COLS, { count: 'exact' }));
+  if (STATUSES.includes(status)) list = list.eq('status', status);
+  list = list.order(archived ? 'archived_at' : 'created_at', { ascending: false })
+    .range((page - 1) * pageSize, page * pageSize - 1);
 
-    if (reason) query = query.eq('reason', reason);
-    if (status) query = query.eq('status', status);
-    if (from) query = query.gte('created_at', `${from}T00:00:00Z`);
-    if (to) query = query.lte('created_at', `${to}T23:59:59Z`);
-    if (search) query = query.or(`name.ilike.%${search}%,email.ilike.%${search}%,subject.ilike.%${search}%`);
+  const countOf = (f: (q: any) => any) => // eslint-disable-line @typescript-eslint/no-explicit-any
+    f(db.from('contact_messages').select('id', { count: 'exact', head: true })).then((r: { count: number | null }) => r.count ?? 0);
 
-    const fromIdx = (page - 1) * pageSize;
-    const toIdx = fromIdx + pageSize - 1;
+  const [{ data, count, error }, ...nums] = await Promise.all([
+    list,
+    ...STATUSES.map((s) => countOf((q) => scoped(q).eq('status', s))),
+    countOf((q) => q.not('archived_at', 'is', null)),
+    countOf((q) => q.is('archived_at', null).eq('status', 'closed')),
+  ]);
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
-    const { data, count, error } = await query.range(fromIdx, toIdx);
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-
-    return NextResponse.json({ data, total: count ?? 0, page, pageSize });
-  } catch (e: any) {
-    return NextResponse.json({ error: e?.message || 'Unexpected error' }, { status: 500 });
-  }
+  const counts = Object.fromEntries(STATUSES.map((s, i) => [s, nums[i]]));
+  return NextResponse.json({
+    data: data ?? [],
+    total: count ?? 0,
+    page,
+    pageSize,
+    counts,                                     // per status, for the current view + filters
+    archivedTotal: nums[STATUSES.length],       // all archived messages
+    doneInInbox: nums[STATUSES.length + 1],     // done messages that could be archived
+  });
 }
 
+/**
+ * PATCH { id, status?, notes?, archived? }       one message
+ * PATCH { archiveAllDone: true }                 archive every done message in the inbox
+ */
 export async function PATCH(req: NextRequest) {
   const gate = await requireAdmin(req, { alsoAllow: ['volunteer'] });
   if (!gate.ok) return NextResponse.json({ error: gate.error }, { status: gate.status });
+  const db = gate.service as unknown as SupabaseClient;
 
-  try {
-    if (!admin) return NextResponse.json({ error: 'Server DB not configured.' }, { status: 501 });
-    const body = await req.json().catch(() => null);
-    if (!body?.id) return NextResponse.json({ error: 'Missing id' }, { status: 400 });
+  const body = await req.json().catch(() => null);
+  if (!body) return NextResponse.json({ error: 'Invalid request' }, { status: 400 });
 
-    const payload: any = {};
-    if (body.status) payload.status = body.status;
-    if (body.notes !== undefined) payload.notes = body.notes;
-
-    const { error } = await admin.from('contact_messages').update(payload).eq('id', body.id);
+  if (body.archiveAllDone === true) {
+    const { data, error } = await db.from('contact_messages')
+      .update({ archived_at: new Date().toISOString(), archived_by: gate.user.id })
+      .is('archived_at', null).eq('status', 'closed')
+      .select('id');
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-
-    return NextResponse.json({ ok: true });
-  } catch (e: any) {
-    return NextResponse.json({ error: e?.message || 'Unexpected error' }, { status: 500 });
+    return NextResponse.json({ ok: true, archived: data?.length ?? 0 });
   }
+
+  if (typeof body.id !== 'string' || !/^[0-9a-f-]{36}$/i.test(body.id)) {
+    return NextResponse.json({ error: 'Missing id' }, { status: 400 });
+  }
+  const patch: Record<string, unknown> = {};
+  if (body.status !== undefined) {
+    if (!STATUSES.includes(body.status)) return NextResponse.json({ error: 'Invalid status' }, { status: 400 });
+    patch.status = body.status;
+  }
+  if (body.notes !== undefined) patch.notes = typeof body.notes === 'string' ? body.notes.slice(0, 5000) || null : null;
+  if (body.archived === true) {
+    patch.archived_at = new Date().toISOString();
+    patch.archived_by = gate.user.id;
+    patch.status = 'closed'; // only done messages are archived
+  } else if (body.archived === false) {
+    patch.archived_at = null;
+    patch.archived_by = null;
+  }
+  if (!Object.keys(patch).length) return NextResponse.json({ error: 'Nothing to update' }, { status: 400 });
+
+  const { data, error } = await db.from('contact_messages').update(patch).eq('id', body.id).select(COLS).maybeSingle();
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (!data) return NextResponse.json({ error: 'Message not found' }, { status: 404 });
+  return NextResponse.json({ ok: true, data });
 }
