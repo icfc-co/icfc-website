@@ -41,6 +41,7 @@ export type MessageReply = {
   created_at: string;
   sent_by_name: string | null;
   to_email: string;
+  cc: string[] | null;
   subject: string;
   body: string;
   status: 'sent' | 'failed';
