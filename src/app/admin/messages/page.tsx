@@ -52,6 +52,8 @@ function Detail({
   const [subject, setSubject] = useState(`Re: ${m.subject}`);
   const [markDone, setMarkDone] = useState(true);
   const [copyMe, setCopyMe] = useState(false);
+  const [cc, setCc] = useState('');
+  const [showCc, setShowCc] = useState(false);
   const [sending, setSending] = useState(false);
   const [composing, setComposing] = useState(false);
   const replyRef = useRef<HTMLTextAreaElement>(null);
@@ -62,6 +64,8 @@ function Detail({
     setBody('');
     setSubject(`Re: ${m.subject}`);
     setComposing(false);
+    setCc('');
+    setShowCc(false);
     setReplies(null);
     api<{ data: MessageReply[] }>(`/api/admin/messages/${m.id}/replies`)
       .then((j) => setReplies(j.data))
@@ -98,10 +102,12 @@ function Detail({
     setSending(true);
     try {
       const j = await api<{ reply: MessageReply; message: ContactMessage }>(`/api/admin/messages/${m.id}/replies`, {
-        method: 'POST', body: JSON.stringify({ body, subject, markDone, copyMe }),
+        method: 'POST', body: JSON.stringify({ body, subject, cc, markDone, copyMe }),
       });
       setReplies((r) => [...(r ?? []), j.reply]);
       setBody('');
+      setCc('');
+      setShowCc(false);
       setComposing(false);
       onChange(j.message, m.status);
       toast(`Reply sent to ${m.email}`);
@@ -182,7 +188,10 @@ function Detail({
               {replies.map((r) => (
                 <li key={r.id} className={`rounded-2xl border p-4 ${r.status === 'failed' ? 'border-red-200 bg-red-50' : 'border-green-100 bg-green-50/50'}`}>
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500">
-                    <span><strong className="text-gray-800">{r.sent_by_name || 'Staff'}</strong> → {r.to_email}</span>
+                    <span>
+                      <strong className="text-gray-800">{r.sent_by_name || 'Staff'}</strong> → {r.to_email}
+                      {r.cc && r.cc.length > 0 && <span className="block sm:inline"> · Cc: {r.cc.join(', ')}</span>}
+                    </span>
                     <span>{fmtFull(r.created_at)}</span>
                   </div>
                   {r.status === 'failed' && (
@@ -202,7 +211,21 @@ function Detail({
               <h3 className="text-sm font-semibold text-gray-900">Reply to {m.name}</h3>
               <button onClick={() => setComposing(false)} className="rounded-lg p-1 text-gray-400 hover:bg-gray-100" aria-label="Close reply"><XMarkIcon className="h-5 w-5" /></button>
             </div>
-            <label className="mt-3 block text-xs font-medium text-gray-500" htmlFor="rsub">Subject</label>
+            <p className="mt-3 text-sm text-gray-600">To: <span className="font-medium text-gray-800">{m.name} &lt;{m.email}&gt;</span></p>
+            {showCc && (
+              <>
+                <label className="mt-3 block text-xs font-medium text-gray-500" htmlFor="rcc">Cc <span className="font-normal">(separate addresses with commas)</span></label>
+                <input id="rcc" type="text" inputMode="email" autoComplete="off" value={cc} onChange={(e) => setCc(e.target.value)}
+                  placeholder="imam@icfc.org, someone@example.com"
+                  className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-[#006400] focus:outline-none" />
+              </>
+            )}
+            <div className="mt-3 flex items-center justify-between">
+              <label className="block text-xs font-medium text-gray-500" htmlFor="rsub">Subject</label>
+              {!showCc && (
+                <button type="button" onClick={() => setShowCc(true)} className="text-xs font-semibold text-[#006400] hover:underline">+ Cc</button>
+              )}
+            </div>
             <input id="rsub" value={subject} maxLength={200} onChange={(e) => setSubject(e.target.value)}
               className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-[#006400] focus:outline-none" />
             <textarea ref={replyRef} value={body} onChange={(e) => setBody(e.target.value)} rows={7} maxLength={10000}
@@ -210,7 +233,7 @@ function Detail({
               onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') send(); }}
               className="mt-3 w-full rounded-lg border border-gray-300 px-3 py-2 text-[15px] leading-relaxed focus:border-[#006400] focus:outline-none" />
             <p className="mt-1 text-xs text-gray-500">
-              Sent to {m.email} from the ICFC email account with your name and the original message underneath. Their answers go to {SITE.email}.
+              Sent to {m.email}{cc.trim() ? ' (and the people you CC)' : ''} from the ICFC email account with your name and the original message underneath. Their answers go to {SITE.email}.
             </p>
             <div className="mt-3 flex flex-wrap items-center gap-4">
               <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-[#006400]" checked={markDone} onChange={(e) => setMarkDone(e.target.checked)} /> Mark as done</label>

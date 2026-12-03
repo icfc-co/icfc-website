@@ -12,7 +12,7 @@ import { renderReply } from '@/lib/message-reply';
 
 type Ctx = { params: Promise<{ id: string }> };
 const isUuid = (s: string) => /^[0-9a-f-]{36}$/i.test(s);
-const REPLY_COLS = 'id, created_at, sent_by_name, to_email, subject, body, status, error';
+const REPLY_COLS = 'id, created_at, sent_by_name, to_email, cc, subject, body, status, error';
 
 // GET: replies already sent for this message
 export async function GET(req: NextRequest, { params }: Ctx) {
@@ -27,9 +27,29 @@ export async function GET(req: NextRequest, { params }: Ctx) {
   return NextResponse.json({ data: data ?? [] });
 }
 
+const MAX_CC = 10;
+const PLAIN_EMAIL = /^[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/;
+
+/** CC addresses from "a@x.org, b@y.org" (or an array): plain addresses only, deduped, max 10. */
+function parseCc(v: unknown, exclude: string): { ok: true; list: string[] } | { ok: false; error: string } {
+  const raw = Array.isArray(v) ? v.map(String) : typeof v === 'string' ? v.split(/[,;\s]+/) : [];
+  const list: string[] = [];
+  const bad: string[] = [];
+  for (const r of raw) {
+    const e = r.trim().toLowerCase();
+    if (!e) continue;
+    if (!PLAIN_EMAIL.test(e) || e.length > 200) bad.push(r.trim());
+    else if (e !== exclude.toLowerCase() && !list.includes(e)) list.push(e);
+  }
+  if (bad.length) return { ok: false, error: `Not a valid email address: ${bad.slice(0, 3).join(', ')}` };
+  if (list.length > MAX_CC) return { ok: false, error: `You can CC up to ${MAX_CC} people.` };
+  return { ok: true, list };
+}
+
 /**
- * POST { body, subject?, markDone?, copyMe? }: email the reply to the sender of the message.
- * The reply comes from the ICFC account; answers go to the office address (Reply-To).
+ * POST { body, subject?, cc?, markDone?, copyMe? }: email the reply to the sender of the message,
+ * optionally CC'ing others. The reply comes from the ICFC account; answers go to the office
+ * address (Reply-To).
  */
 export async function POST(req: NextRequest, { params }: Ctx) {
   const gate = await requireAdmin(req, { alsoAllow: ['volunteer'] });
@@ -51,6 +71,9 @@ export async function POST(req: NextRequest, { params }: Ctx) {
     return NextResponse.json({ error: 'This message has no valid email address to reply to.' }, { status: 400 });
   }
 
+  const cc = parseCc(b.cc, msg.email);
+  if (!cc.ok) return NextResponse.json({ error: cc.error }, { status: 400 });
+
   const mail = getMailer();
   if (!mail) return NextResponse.json({ error: 'Email is not set up on the server (SMTP_USER / SMTP_PASS).' }, { status: 500 });
 
@@ -66,6 +89,7 @@ export async function POST(req: NextRequest, { params }: Ctx) {
       from: fromAddress(process.env.ANNOUNCE_FROM_NAME || SITE.name),
       to: { name: msg.name, address: msg.email },
       replyTo: process.env.REPLY_TO_EMAIL || SITE.email,
+      ...(cc.list.length ? { cc: cc.list } : {}),
       ...(b.copyMe === true && gate.user.email ? { bcc: gate.user.email } : {}),
       subject,
       html,
@@ -78,7 +102,7 @@ export async function POST(req: NextRequest, { params }: Ctx) {
 
   const { data: reply } = await db.from('contact_message_replies').insert({
     message_id: id, sent_by: gate.user.id, sent_by_name: senderName || gate.user.email || null,
-    to_email: msg.email, subject, body, status, error: errMsg,
+    to_email: msg.email, cc: cc.list, subject, body, status, error: errMsg,
   }).select(REPLY_COLS).single();
 
   if (status === 'failed') {
