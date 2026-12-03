@@ -73,6 +73,9 @@ export async function POST(req: NextRequest, { params }: Ctx) {
 
   const cc = parseCc(b.cc, msg.email);
   if (!cc.ok) return NextResponse.json({ error: cc.error }, { status: 400 });
+  // The office inbox is always copied, so it keeps a record of every reply
+  const office = (process.env.ALWAYS_CC_EMAIL ?? SITE.email).trim().toLowerCase();
+  const ccAll = office && office !== msg.email.toLowerCase() && !cc.list.includes(office) ? [...cc.list, office] : cc.list;
 
   const mail = getMailer();
   if (!mail) return NextResponse.json({ error: 'Email is not set up on the server (SMTP_USER / SMTP_PASS).' }, { status: 500 });
@@ -89,7 +92,7 @@ export async function POST(req: NextRequest, { params }: Ctx) {
       from: fromAddress(process.env.ANNOUNCE_FROM_NAME || SITE.name),
       to: { name: msg.name, address: msg.email },
       replyTo: process.env.REPLY_TO_EMAIL || SITE.email,
-      ...(cc.list.length ? { cc: cc.list } : {}),
+      ...(ccAll.length ? { cc: ccAll } : {}),
       ...(b.copyMe === true && gate.user.email ? { bcc: gate.user.email } : {}),
       subject,
       html,
@@ -102,7 +105,7 @@ export async function POST(req: NextRequest, { params }: Ctx) {
 
   const { data: reply } = await db.from('contact_message_replies').insert({
     message_id: id, sent_by: gate.user.id, sent_by_name: senderName || gate.user.email || null,
-    to_email: msg.email, cc: cc.list, subject, body, status, error: errMsg,
+    to_email: msg.email, cc: ccAll, subject, body, status, error: errMsg,
   }).select(REPLY_COLS).single();
 
   if (status === 'failed') {

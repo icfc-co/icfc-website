@@ -212,9 +212,15 @@ function Detail({
               <button onClick={() => setComposing(false)} className="rounded-lg p-1 text-gray-400 hover:bg-gray-100" aria-label="Close reply"><XMarkIcon className="h-5 w-5" /></button>
             </div>
             <p className="mt-3 text-sm text-gray-600">To: <span className="font-medium text-gray-800">{m.name} &lt;{m.email}&gt;</span></p>
+            {m.email.toLowerCase() !== SITE.email.toLowerCase() && (
+              <p className="mt-1 text-sm text-gray-600">
+                Cc: <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-700">{SITE.email}</span>
+                <span className="ml-1 text-xs text-gray-400">always copied</span>
+              </p>
+            )}
             {showCc && (
               <>
-                <label className="mt-3 block text-xs font-medium text-gray-500" htmlFor="rcc">Cc <span className="font-normal">(separate addresses with commas)</span></label>
+                <label className="mt-3 block text-xs font-medium text-gray-500" htmlFor="rcc">Cc <span className="font-normal">(more people, separated by commas)</span></label>
                 <input id="rcc" type="text" inputMode="email" autoComplete="off" value={cc} onChange={(e) => setCc(e.target.value)}
                   placeholder="imam@icfc.org, someone@example.com"
                   className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-[#006400] focus:outline-none" />
@@ -233,7 +239,7 @@ function Detail({
               onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') send(); }}
               className="mt-3 w-full rounded-lg border border-gray-300 px-3 py-2 text-[15px] leading-relaxed focus:border-[#006400] focus:outline-none" />
             <p className="mt-1 text-xs text-gray-500">
-              Sent to {m.email}{cc.trim() ? ' (and the people you CC)' : ''} from the ICFC email account with your name and the original message underneath. Their answers go to {SITE.email}.
+              Sent to {m.email} (copy to {SITE.email}{cc.trim() ? ' and the people you CC' : ''}) from the ICFC email account with your name and the original message underneath. Their answers go to {SITE.email}.
             </p>
             <div className="mt-3 flex flex-wrap items-center gap-4">
               <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-[#006400]" checked={markDone} onChange={(e) => setMarkDone(e.target.checked)} /> Mark as done</label>
