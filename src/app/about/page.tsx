@@ -26,7 +26,7 @@ export default function AboutPage() {
           <InfoCard
             title="About Us"
             bullets={[
-              "ICFC is a non-profit, tax-exempt organization (Tax-ID: 74-222324) registered under IRS code 501(c)(3) for educational, religious, and social purposes.",
+              "ICFC is a non-profit, tax-exempt organization registered under IRS code 501(c)(3) for educational, religious, and social purposes.",
               "Its activities align with Quranic teachings and the traditions of Prophet Mohammed (Peace Be upon Him).",
             ]}
           />
