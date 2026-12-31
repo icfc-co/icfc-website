@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { Component, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { XMarkIcon, Cog6ToothIcon, PaperAirplaneIcon, MicrophoneIcon, ArrowPathIcon, ArrowLeftIcon, ArrowRightIcon } from "@heroicons/react/24/outline";
 import { LANGUAGE_OPTIONS, type FullLangCode, isRTL, t, getSuggestedQuestions, getMoreSuggestedQuestions, uiLocale } from "@/lib/ask-miftah/miftah-i18n";
 import { CLOSING_MESSAGES, IDLE_FAREWELL_MESSAGES, isClosingIntent, jazakAllah } from "@/lib/ask-miftah/miftah-closing";
@@ -33,7 +33,20 @@ function SafeAnswer({ text }: { text: string }) {
   ))}</>;
 }
 
+// If the widget ever fails in a visitor's browser, hide it instead of
+// taking down the whole page with "Application error".
+class MiftahErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch(error: unknown) { console.error("[Ask Miftah] widget error", error); }
+  render() { return this.state.failed ? null : this.props.children; }
+}
+
 export default function AskMiftahWidget() {
+  return <MiftahErrorBoundary><AskMiftahWidgetInner /></MiftahErrorBoundary>;
+}
+
+function AskMiftahWidgetInner() {
   const [open, setOpen] = useState(false);
   const [lang, setLang] = useState<FullLangCode>("en");
   const [settings, setSettings] = useState(false);
@@ -196,7 +209,9 @@ export default function AskMiftahWidget() {
   const hijri = now ? formatHijriDate(now, "America/Denver", uiLocale(lang), t(lang, "hijriEra"), lang) : "";
 
   return (
-    <div className={styles.root}>
+    // translate="no": the widget has its own language selector; browser page
+    // translation rewrites React-owned text and crashes it (seen on Chrome Android).
+    <div className={`${styles.root} notranslate`} translate="no">
       {!open ? (
         <button className={styles.launcher} ref={launcherRef} type="button" aria-label="Open Ask Miftah" onClick={() => setOpen(true)}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
