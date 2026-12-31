@@ -24,8 +24,10 @@ const MONTHS: Record<string, number> = {
   jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12,
 };
 
-/** "Thursday, Nov 12, 2026" -> "2026-11-12" */
+/** "Thursday, Nov 12, 2026" or "2026-11-12" -> "2026-11-12" */
 export function parseMasjidalDate(s: string): string | null {
+  const iso = /^\s*(\d{4})-(\d{2})-(\d{2})/.exec(s);
+  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
   const m = /([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(\d{4})/.exec(s);
   if (!m) return null;
   const mo = MONTHS[m[1].toLowerCase()];
@@ -33,8 +35,10 @@ export function parseMasjidalDate(s: string): string | null {
   return `${m[3]}-${String(mo).padStart(2, '0')}-${m[2].padStart(2, '0')}`;
 }
 
-/** "5:25AM" / "12:10 PM" -> "05:25" / "12:10" */
+/** "5:25AM" / "12:10 PM" / "17:05" -> "05:25" / "12:10" / "17:05"; "N/A" -> null */
 export function to24(s: string | null | undefined): string | null {
+  const h24 = /^\s*(\d{1,2}):(\d{2})(?::\d{2})?\s*$/.exec(s ?? '');
+  if (h24 && Number(h24[1]) < 24) return `${h24[1].padStart(2, '0')}:${h24[2]}`;
   const m = /^\s*(\d{1,2}):(\d{2})\s*([AaPp])\.?[Mm]?\.?\s*$/.exec(s ?? '');
   if (!m) return null;
   let h = Number(m[1]) % 12;
