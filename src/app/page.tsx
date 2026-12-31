@@ -11,6 +11,7 @@ import PrayerTimesCard from '@/components/home/PrayerTimesCard';
 import UpcomingEvents from '@/components/home/UpcomingEvents';
 import AnnouncementCards from '@/components/announcements/AnnouncementCards';
 import { SITE, MAPS } from '@/lib/site';
+import AskMiftahWidget from '@/components/ask-miftah/AskMiftahWidget';
 // Seasonal: uncomment for Ramadan / Eid
 // import RamadanPromoSection from '@/components/home/RamadanPromoSection';
 // import EidPosterPopup from '@/components/home/EidPosterPopup';
@@ -277,6 +278,9 @@ export default function HomePage() {
         </div>
         <GalleryCarousel album="About" />
       </section>
+
+      {/* Ask Miftah chat assistant (floating button). Shown only when NEXT_PUBLIC_ASK_MIFTAH_ENABLED=1 */}
+      {process.env.NEXT_PUBLIC_ASK_MIFTAH_ENABLED === '1' && <AskMiftahWidget />}
     </>
   );
 }
