@@ -1,6 +1,6 @@
 "use client";
 
-import { Component, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Component, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { XMarkIcon, Cog6ToothIcon, PaperAirplaneIcon, MicrophoneIcon, ArrowPathIcon, ArrowLeftIcon, ArrowRightIcon } from "@heroicons/react/24/outline";
 import { LANGUAGE_OPTIONS, type FullLangCode, isRTL, t, getSuggestedQuestions, getMoreSuggestedQuestions, uiLocale } from "@/lib/ask-miftah/miftah-i18n";
 import { CLOSING_MESSAGES, IDLE_FAREWELL_MESSAGES, isClosingIntent, jazakAllah } from "@/lib/ask-miftah/miftah-closing";
@@ -35,15 +35,35 @@ function SafeAnswer({ text }: { text: string }) {
 
 // If the widget ever fails in a visitor's browser, hide it instead of
 // taking down the whole page with "Application error".
-class MiftahErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
-  state = { failed: false };
-  static getDerivedStateFromError() { return { failed: true }; }
-  componentDidCatch(error: unknown) { console.error("[Ask Miftah] widget error", error); }
-  render() { return this.state.failed ? null : this.props.children; }
+type BoundaryState = { failed: boolean; attempt: number; message: string };
+class MiftahErrorBoundary extends Component<object, BoundaryState> {
+  state: BoundaryState = { failed: false, attempt: 0, message: "" };
+  static getDerivedStateFromError(error: unknown): Partial<BoundaryState> {
+    const e = error as { name?: string; message?: string };
+    return { failed: true, message: `${e?.name ?? "Error"}: ${e?.message ?? String(error)}` };
+  }
+  componentDidCatch(error: unknown, info: { componentStack?: string | null }) {
+    console.error("[Ask Miftah] widget error", error, info?.componentStack);
+    // A browser feature that rewrites page text (translation, address/phone
+    // detection) can break React's DOM. A fresh mount usually recovers.
+    if (this.state.attempt < 2) setTimeout(() => this.setState(s => ({ failed: false, attempt: s.attempt + 1 })), 0);
+  }
+  render() {
+    if (!this.state.failed) return <AskMiftahWidgetInner key={this.state.attempt} />;
+    // Diagnostics: open the site with ?miftahdebug=1 to see the error on screen.
+    const debug = typeof window !== "undefined" && new URLSearchParams(window.location.search).has("miftahdebug");
+    return debug ? (
+      <div role="alert" style={{ position: "fixed", bottom: 12, left: 12, right: 12, zIndex: 1000, background: "#fff4f4", color: "#7a1010", border: "1px solid #e0a0a0", borderRadius: 8, padding: 10, fontSize: 12, wordBreak: "break-word" }}>
+        <strong>Ask Miftah error (attempt {this.state.attempt + 1})</strong>
+        <div>{this.state.message}</div>
+        <div>{typeof navigator !== "undefined" ? navigator.userAgent : ""}</div>
+      </div>
+    ) : null;
+  }
 }
 
 export default function AskMiftahWidget() {
-  return <MiftahErrorBoundary><AskMiftahWidgetInner /></MiftahErrorBoundary>;
+  return <MiftahErrorBoundary />;
 }
 
 function AskMiftahWidgetInner() {
@@ -225,7 +245,7 @@ function AskMiftahWidgetInner() {
             <div className={styles.brand}><strong>Ask Miftah</strong><span>{t(lang, "tagline")}</span></div>
             <select className={styles.language} aria-label={t(lang, "selectLanguage")} value={lang} onChange={e => void changeLanguage(e.target.value as FullLangCode)} disabled={busy || idle === 2}>
               {LANGUAGE_OPTIONS.filter(o => o.code !== "other").map(o =>
-                <option key={o.code} value={o.code} disabled={!ENABLED_LANGS.has(o.code)}>{o.native}{!ENABLED_LANGS.has(o.code) ? " — " + t(lang, "comingSoon") : ""}</option>
+                <option key={o.code} value={o.code} disabled={!ENABLED_LANGS.has(o.code)}>{o.native + (!ENABLED_LANGS.has(o.code) ? " — " + t(lang, "comingSoon") : "")}</option>
               )}
             </select>
             <button type="button" className={styles.iconButton} aria-label={t(lang, "conversationSettings")} aria-expanded={settings} onClick={() => setSettings(v => !v)}><Cog6ToothIcon /></button>
@@ -235,7 +255,7 @@ function AskMiftahWidgetInner() {
             <div className={styles.settingsHeading}><strong>{t(lang, "conversationSettings")}</strong><button onClick={() => setSettings(false)}>{t(lang, "done")}</button></div>
             <label><span>{t(lang, "largerText")}</span><input type="checkbox" role="switch" checked={large} onChange={e => setLarge(e.target.checked)} /></label>
             <label><span>{t(lang, "highContrast")}</span><input type="checkbox" role="switch" checked={contrast} onChange={e => setContrast(e.target.checked)} /></label>
-            <button className={styles.clear} type="button" onClick={clear}><ArrowPathIcon /> {t(lang, "clearConversation")}</button>
+            <button className={styles.clear} type="button" onClick={clear}><ArrowPathIcon /><span>{t(lang, "clearConversation")}</span></button>
           </div>}
           <div ref={bodyRef} className={styles.body} dir={dir} lang={lang} aria-live="polite" aria-busy={busy} onScroll={touch}>
             {idle > 0 ? <div className={styles.answer}><p>{question ? t(lang, "idleCheckIn") : t(lang, "idlePrompt")}</p>{idle === 2 && <p>{idleText}</p>}</div> : question ? <>
@@ -245,12 +265,12 @@ function AskMiftahWidgetInner() {
               {notice && <p role="status" className={styles.date}>{notice}</p>}
               {error && <p role="alert" className={styles.error}>{error}</p>}
               {!busy && <button type="button" className={styles.backHome} onClick={goHome}>
-                {dir === "rtl" ? <ArrowRightIcon aria-hidden /> : <ArrowLeftIcon aria-hidden />} {BACK_HOME[lang] ?? BACK_HOME.en}
+                {dir === "rtl" ? <ArrowRightIcon aria-hidden /> : <ArrowLeftIcon aria-hidden />}<span>{BACK_HOME[lang] ?? BACK_HOME.en}</span>
               </button>}
             </> : <>
               <h2 className={styles.welcome}>{t(lang, "welcomeGreeting")}</h2>
               <p>{t(lang, "welcomeBody")}</p>
-              <p className={styles.date}>{gregorian}<br/>{hijri}<br/>{t(lang, "location")}</p>
+              <div className={styles.date}><p>{gregorian}</p><p>{hijri}</p><p>{t(lang, "location")}</p></div>
               <p className={styles.suggested}>{t(lang, "suggestedQuestions")}</p>
               <div className={styles.chips}>
                 {getSuggestedQuestions(lang).slice(0, 5).map(q => <button key={q} onClick={() => void send(q)}>{q}</button>)}
